@@ -7,7 +7,7 @@ import sys
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from src.data_processing import DATASETS, dataset_name
-from src.models import TABULAR_MODELS, available_models, default_model_path
+from src.models import ALL_MODELS, available_models, default_model_path
 
 
 def run_feature_extraction(data_dir, output_path="data/processed/features.csv"):
@@ -35,8 +35,9 @@ def main():
     actions.add_argument("--predict", metavar="PATH", help="Predict the genre of an audio file or a feature CSV")
     actions.add_argument("--full", action="store_true", help="Extract, then train --model")
 
-    parser.add_argument("--model", default="random_forest", choices=TABULAR_MODELS, help="Model for --train / --predict")
-    parser.add_argument("--models", nargs="+", choices=TABULAR_MODELS, help="Models for --compare (default: all)")
+    parser.add_argument("--model", default="random_forest", choices=ALL_MODELS, help="Model for --train / --predict")
+    parser.add_argument("--models", nargs="+", choices=ALL_MODELS,
+                        help="Models for --compare (default: all except cnn, which is slow)")
     parser.add_argument("--data", default="extracted", help="Dataset name (see below) or a path to a feature CSV")
     parser.add_argument("--data-dir", default="data/raw", help="Audio directory for --extract")
     parser.add_argument("--folds", type=int, default=5, help="Folds for --compare (default 5)")
@@ -54,7 +55,7 @@ def main():
         args.data = "extracted"
 
     if args.train or args.full:
-        if args.model not in available_models():
+        if args.model not in available_models() + ["cnn"]:
             parser.error(f"{args.model} is not available (is xgboost installed?)")
         from src.train import train_and_save
 
@@ -68,7 +69,8 @@ def main():
     if args.predict:
         from src.predict import run
 
-        run(args.predict, args.model_file or default_model_path(args.model, dataset_name(args.data)))
+        data = "mel-3s" if args.model == "cnn" else dataset_name(args.data)
+        run(args.predict, args.model_file or default_model_path(args.model, data))
     return 0
 
 

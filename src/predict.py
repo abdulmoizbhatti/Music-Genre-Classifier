@@ -37,6 +37,16 @@ def predict_csv(csv_path, bundle):
 
 
 def predict_audio(audio_path, bundle, k=3):
+    if bundle["model_name"] == "cnn":
+        from src.spectrograms import audio_spectrograms
+
+        specs = audio_spectrograms(audio_path)
+        if len(specs) == 0:
+            raise ValueError(f"{audio_path} is shorter than 3 seconds")
+        # average over the 3 sec clips
+        proba = bundle["estimator"].predict_proba(specs).mean(axis=0)
+        order = np.argsort(proba)[::-1][:k]
+        return [(bundle["classes"][j], float(proba[j])) for j in order]
     if bundle["dataset"] != "extracted":
         raise ValueError(
             f"model was trained on {bundle['dataset']} features, only 'extracted' models "
@@ -62,6 +72,8 @@ def run(path, model_path=None):
             print(f"  {genre:10s} {p:6.1%}")
         return
 
+    if bundle["model_name"] == "cnn":
+        raise ValueError("the cnn predicts from audio files, not csvs")
     df = predict_csv(path, bundle)
     label_col = "label" if "label" in df.columns else "genre" if "genre" in df.columns else None
     cols = [c for c in ["filename", label_col, "predicted_genre", "confidence"] if c and c in df.columns]

@@ -12,6 +12,10 @@ pip install -r requirements.txt
 python main.py --compare                    # cross-validate every model on the same song-level folds
 python main.py --train --model svm          # train one model (random_forest, svm, xgboost, mlp) and save it
 python main.py --predict path/to/song.wav --model svm   # top-3 genres for an audio file
+
+python main.py --train --model cnn          # CNN on mel spectrograms (~10 min on a laptop CPU)
+python main.py --predict path/to/song.wav --model cnn
+python main.py --compare --models cnn       # 5-fold CV for the CNN (slow, ~45 min on CPU)
 ```
 
 All commands take `--data` to choose the feature table:
@@ -24,11 +28,20 @@ All commands take `--data` to choose the feature table:
 
 `--data` also accepts a path to any CSV with a `label` or `genre` column.
 
+### CNN on mel spectrograms
+
+The CNN does not use the feature tables. It works on log-mel spectrograms (96 mel bands × 130 frames) of 3-second slices of every track, computed from the audio in `data/raw/<genre>/` with librosa. The first CNN run builds them and caches them in `data/processed/mel_3s.npz` (~240 MB, ignored by git); this takes under a minute.
+
+- Four Conv → BatchNorm → ReLU → MaxPool blocks (16 to 128 filters), global average pooling, dropout and a softmax layer (~100k parameters)
+- Augmentation: a random band of mel bins and a random span of frames are masked in each training clip
+- Early stopping and learning-rate decay on a validation set of training songs
+- Each song's genre is predicted by averaging the probabilities of its ten clips
+
 ### How evaluation works
 
 - **Splits are by song.** Rows from the same recording (such as the ten 3-second clips of one track) never appear in both training and test data. Splitting 3-second clips at random leaks songs into the test set and inflates accuracy to the high 80s; grouping by song removes that.
 - **Splits are stratified by genre and seeded** (`--seed`, default 42), so every model is scored on exactly the same held-out songs.
-- `--compare` runs 5-fold cross-validation (`--folds`) and reports mean ± std accuracy and macro F1, plus a confusion matrix per model in `results/<data>/`.
+- `--compare` runs 5-fold cross-validation (`--folds`) and reports mean ± std accuracy and macro F1, plus a confusion matrix per model in `results/<data>/`. When a dataset has several clips per song (`gtzan-3s`, the CNN's spectrograms), it also reports **song accuracy**: each song gets the genre with the highest average probability across its clips.
 - `--train` uses one 80/20 song-level split, prints a classification report, and saves the model (with its scaler, genre names and feature columns) to `models/<model>_<data>.joblib`.
 
 ### Extracting your own features
