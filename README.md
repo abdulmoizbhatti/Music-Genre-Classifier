@@ -1,6 +1,6 @@
 # Music Genre Classifier
 
-This project is about building a system that can tell what genre a piece of music belongs to just by analyzing its audio. By extracting features like tempo, spectral properties, and MFCCs from songs, I trained both machine learning and deep learning (MLP) models to recognize patterns for different genres. Models are compared with song-level cross-validation, so no song is ever in both the training and test data.
+This project is about building a system that can tell what genre a piece of music belongs to just by analyzing its audio. By extracting features like tempo, spectral properties, and MFCCs from songs, I trained Random Forest, SVM, XGBoost and MLP models on those features, plus a CNN that learns straight from mel spectrograms of the audio. Models are compared with song-level cross-validation, so no song is ever in both the training and test data.
 
 You can see some results and visualizations from the project in the Results section below.
 
@@ -57,106 +57,48 @@ Extraction overwrites `data/processed/features.csv`. Only models trained on `ext
 
 ## Results
 
-- **Accuracy:** Both the pre-extracted and custom feature workflows achieve around 70% accuracy in the main training pipeline. (Note: Results may vary slightly depending on the workflow and data split.)
-- **Genres:** blues, classical, country, disco, hiphop, jazz, metal, pop, reggae, rock
+All numbers are 5-fold cross-validation on GTZAN (10 genres, ~1000 songs), split by song so no song is in both training and test data. "Per song" means a song's clips vote by averaging their predicted probabilities. Reproduce with `python main.py --compare --data <data>` and `python main.py --compare --models cnn`.
 
+| Model | Own extracted features (30 s) | GTZAN features (30 s) | GTZAN features (3 s clips), per song | Mel spectrograms (3 s clips), per song |
+|---|---|---|---|---|
+| Random Forest | 73.5% ± 2.9% | 71.8% ± 2.1% | 77.2% ± 2.5% | |
+| SVM (RBF) | 76.6% ± 2.9% | 73.5% ± 3.2% | 80.8% ± 1.9% | |
+| XGBoost | 75.8% ± 3.1% | 72.6% ± 3.1% | 82.0% ± 2.6% | |
+| MLP (Keras) | 74.7% ± 1.7% | 73.2% ± 2.5% | 76.4% ± 4.2% | |
+| **CNN (Keras)** | | | | **84.8% ± 2.1%** |
 
-Below are the main results and visualizations from `notebooks/visualization.ipynb`:
+- **The CNN on mel spectrograms is the best model**, at 84.8% per song (79.4% per 3-second clip, macro F1 0.79).
+- On whole-song (30 s) features, every model lands between 72% and 77%. SVM does best on this project's own features.
+- Classifying 3-second clips and letting them vote helps every tabular model: XGBoost goes from 75.2% per clip to 82.0% per song.
+- Rock is the hardest genre for the CNN (55% of rock clips are right; it is mostly confused with country, disco and metal). Classical and metal are the easiest (94% and 91%).
+- Splitting 3-second clips at random instead of by song puts clips of the same song in both training and test data and pushes accuracy into the high 80s. That number measures memorized songs, not generalization, so it is not reported here.
 
-### Feature Stats and Genre Distribution
+Full tables, per-fold scores and confusion matrices for every model are in [`results/`](results/).
 
-```
-Samples: 999
-Features: 75
-Genre distribution:
-pop          100
-metal        100
-disco        100
-blues        100
-reggae       100
-classical    100
-rock         100
-hiphop       100
-country      100
-jazz          99
-```
+![Model comparison](images/model_comparison.png)
 
-### Bar and Pie Chart Genre Distribution
+### CNN confusion matrix (5-fold, per clip)
 
-![Genre Distribution Bar+Pie](images/genre_distribution.png)
+![CNN confusion matrix](results/mel-3s/confusion_cnn.png)
 
-### Tempo by Genre and Spectral Centroid by Genre
+### Feature models on held-out songs
 
-![Tempo + Spectral Centroid by Genre](images/tempo+spectral.png)
+Random Forest and MLP on one 80/20 song-level split of the extracted features (the split `python main.py --train` uses), from `notebooks/visualization.ipynb`:
 
-### Confusion Matrix
+![Confusion matrices: Random Forest and MLP](images/confusion_matrix_rf_mlp.png)
 
-![Confusion Matrix](images/confusion_matrix.png)
+![Actual vs. predicted genre distribution (MLP)](images/actual_vs_predicted_genre_distribution_mlp.png)
 
-### Feature Correlation Matrix
+### Data and features
 
-![Feature Correlation Matrix](images/feature_correlation_matrix.png)
+999 songs (GTZAN's `jazz.00054` is corrupt), 100 per genre, 75 features per song: 13 MFCCs, spectral centroid, rolloff, bandwidth and contrast, zero-crossing rate, RMS energy and chroma (mean and standard deviation of each), plus tempo.
 
-### Most Important Features
+![Genre distribution](images/genre_distribution.png)
 
-![Most Important Features](images/most_important_features.png)
+![Tempo and spectral centroid by genre](images/tempo+spectral.png)
 
-### Classification Report
+![Feature correlation matrix](images/feature_correlation_matrix.png)
 
-```
-Classification Report:
-              precision    recall  f1-score   support
+### Most important features (Random Forest)
 
-       blues       0.82      0.70      0.76        20
-   classical       0.94      0.80      0.86        20
-     country       0.57      0.80      0.67        20
-       disco       0.50      0.55      0.52        20
-      hiphop       0.79      0.75      0.77        20
-        jazz       0.70      0.70      0.70        20
-       metal       0.83      1.00      0.91        20
-         pop       0.64      0.70      0.67        20
-      reggae       0.68      0.65      0.67        20
-        rock       0.58      0.35      0.44        20
-
-    accuracy                           0.70       200
-   macro avg       0.71      0.70      0.70       200
-weighted avg       0.71      0.70      0.70       200
-```
-
-### Deep Learning (MLP) Results
-
-- **Accuracy:** ~91%
-
-### Confusion Matrix (MLP):
-
-![Confusion Matrix (MLP)](images/confusion_matrix_mlp.png)
-
-### Predicted Genre Distribution (MLP):
-
-![Predicted Genre Distribution (MLP)](images/predicted_genre_distribution_mlp.png)
-
-### Actual vs. Predicted Genre Distribution (MLP):
-
-![Actual vs. Predicted Genre Distribution (MLP)](images/actual_vs_predicted_genre_distribution_mlp.png)
-
-### Classification Report (MLP):
-
-```
-Classification Report (MLP):
-              precision    recall  f1-score   support
-
-       blues       0.95      0.95      0.95        22
-   classical       1.00      0.96      0.98        28
-     country       0.78      0.95      0.86        22
-       disco       0.88      0.92      0.90        24
-      hiphop       0.94      0.85      0.89        20
-        jazz       0.89      0.84      0.86        19
-       metal       1.00      1.00      1.00        12
-         pop       0.89      0.81      0.85        21
-      reggae       0.82      0.93      0.88        15
-        rock       0.93      0.82      0.88        17
-
-    accuracy                           0.91       200
-   macro avg       0.91      0.90      0.91       200
-weighted avg       0.91      0.91      0.91       200
-```
+![Most important features](images/most_important_features.png)

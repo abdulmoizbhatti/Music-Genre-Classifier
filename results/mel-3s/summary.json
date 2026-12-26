@@ -1,0 +1,26 @@
+{
+  "dataset": "mel-3s",
+  "path": "data/processed/mel_3s.npz",
+  "rows": 9981,
+  "songs": 999,
+  "folds": 5,
+  "seed": 42,
+  "models": {
+    "cnn": {
+      "accuracy_mean": 0.7938213310819877,
+      "accuracy_std": 0.009372119572248172,
+      "macro_f1_mean": 0.7922251655855787,
+      "macro_f1_std": 0.009085744816680317,
+      "fold_accuracies": [
+        0.808446455505279,
+        0.7933966983491746,
+        0.7986980470706059,
+        0.7811717576364546,
+        0.7873936968484242
+      ],
+      "seconds": 2136.0,
+      "song_accuracy_mean": 0.8478743718592965,
+      "song_accuracy_std": 0.021430800501170216
+    }
+  }
+}

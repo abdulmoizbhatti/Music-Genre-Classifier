@@ -1,0 +1,66 @@
+{
+  "dataset": "gtzan-30s",
+  "path": "data/raw/features_30_sec.csv",
+  "rows": 1000,
+  "songs": 1000,
+  "folds": 5,
+  "seed": 42,
+  "models": {
+    "random_forest": {
+      "accuracy_mean": 0.718,
+      "accuracy_std": 0.02135415650406264,
+      "macro_f1_mean": 0.7147426426518595,
+      "macro_f1_std": 0.021621544947625766,
+      "fold_accuracies": [
+        0.75,
+        0.73,
+        0.7,
+        0.69,
+        0.72
+      ],
+      "seconds": 2.2
+    },
+    "svm": {
+      "accuracy_mean": 0.735,
+      "accuracy_std": 0.031937438845342656,
+      "macro_f1_mean": 0.7346615702487769,
+      "macro_f1_std": 0.03036407149416175,
+      "fold_accuracies": [
+        0.76,
+        0.715,
+        0.78,
+        0.69,
+        0.73
+      ],
+      "seconds": 0.8
+    },
+    "xgboost": {
+      "accuracy_mean": 0.726,
+      "accuracy_std": 0.031208973068654458,
+      "macro_f1_mean": 0.7247216736283473,
+      "macro_f1_std": 0.030783794634313008,
+      "fold_accuracies": [
+        0.74,
+        0.765,
+        0.725,
+        0.67,
+        0.73
+      ],
+      "seconds": 33.9
+    },
+    "mlp": {
+      "accuracy_mean": 0.732,
+      "accuracy_std": 0.02541653005427765,
+      "macro_f1_mean": 0.7285700173436696,
+      "macro_f1_std": 0.025848149121404207,
+      "fold_accuracies": [
+        0.75,
+        0.75,
+        0.75,
+        0.685,
+        0.725
+      ],
+      "seconds": 30.4
+    }
+  }
+}
