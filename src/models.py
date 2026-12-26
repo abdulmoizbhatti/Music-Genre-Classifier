@@ -1,520 +1,142 @@
-"""
-Machine learning models for genre classification.
-Includes traditional ML models and deep learning approaches.
-"""
-
 import os
-import numpy as np
-import pandas as pd
+
 import joblib
-from typing import Dict, List, Tuple, Any, Optional
-import time
-
-# Traditional ML
+import numpy as np
+from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
-from sklearn.preprocessing import StandardScaler, LabelEncoder
-from sklearn.model_selection import train_test_split, cross_val_score
-from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
 
-# Deep Learning
-import tensorflow as tf
-import keras
-from keras import layers, models
-from keras.utils import to_categorical
-
-# XGBoost
 try:
     import xgboost as xgb
+
     XGBOOST_AVAILABLE = True
 except ImportError:
     XGBOOST_AVAILABLE = False
-    print("XGBoost not available. Install with: pip install xgboost")
 
-class GenreClassifier:
-    """Base class for genre classification models."""
-    
-    def __init__(self, model_name: str):
-        self.model_name = model_name
-        self.model = None
-        self.scaler = StandardScaler()
-        self.label_encoder = LabelEncoder()
-        self.is_fitted = False
-        
-    def fit(self, X: np.ndarray, y: np.ndarray) -> 'GenreClassifier':
-        """Fit the model to the data."""
-        raise NotImplementedError
-        
-    def predict(self, X: np.ndarray) -> np.ndarray:
-        """Make predictions."""
-        if not self.is_fitted:
-            raise ValueError("Model must be fitted before making predictions")
-        return self.model.predict(X)
-    
-    def predict_proba(self, X: np.ndarray) -> np.ndarray:
-        """Make probability predictions."""
-        if not self.is_fitted:
-            raise ValueError("Model must be fitted before making predictions")
-        return self.model.predict_proba(X)
-    
-    def save(self, filepath: str):
-        """Save the model to disk."""
-        os.makedirs(os.path.dirname(filepath), exist_ok=True)
-        joblib.dump({
-            'model': self.model,
-            'scaler': self.scaler,
-            'label_encoder': self.label_encoder,
-            'is_fitted': self.is_fitted,
-            'model_name': self.model_name
-        }, filepath)
-        print(f"Model saved to {filepath}")
-    
-    def load(self, filepath: str):
-        """Load the model from disk."""
-        data = joblib.load(filepath)
-        self.model = data['model']
-        self.scaler = data['scaler']
-        self.label_encoder = data['label_encoder']
-        self.is_fitted = data['is_fitted']
-        self.model_name = data['model_name']
-        print(f"Model loaded from {filepath}")
+TABULAR_MODELS = ["random_forest", "svm", "xgboost", "mlp"]
+
+DISPLAY_NAMES = {
+    "random_forest": "Random Forest",
+    "svm": "SVM (RBF)",
+    "xgboost": "XGBoost",
+    "mlp": "MLP (Keras)",
+}
 
 
-class RandomForestGenreClassifier(GenreClassifier):
-    """Random Forest classifier for genre classification."""
-    
-    def __init__(self, n_estimators: int = 100, max_depth: Optional[int] = None, random_state: int = 42):
-        super().__init__("RandomForest")
-        self.model = RandomForestClassifier(
-            n_estimators=n_estimators,
-            max_depth=max_depth,
-            random_state=random_state
+class KerasMLP(BaseEstimator, ClassifierMixin):
+
+    def __init__(self, hidden=(128, 64), dropout=0.3, epochs=300, batch_size=32,
+                 patience=20, validation_split=0.15, random_state=42, verbose=0):
+        self.hidden = hidden
+        self.dropout = dropout
+        self.epochs = epochs
+        self.batch_size = batch_size
+        self.patience = patience
+        self.validation_split = validation_split
+        self.random_state = random_state
+        self.verbose = verbose
+
+    def _build(self, n_features, n_classes):
+        import keras
+        from keras import layers
+
+        net = keras.Sequential([layers.Input(shape=(n_features,))])
+        for units in self.hidden:
+            net.add(layers.Dense(units, activation="relu"))
+            net.add(layers.Dropout(self.dropout))
+        net.add(layers.Dense(n_classes, activation="softmax"))
+        net.compile(optimizer="adam", loss="sparse_categorical_crossentropy", metrics=["accuracy"])
+        return net
+
+    def fit(self, X, y, groups=None):
+        import keras
+
+        keras.utils.set_random_seed(self.random_state)
+        y = np.asarray(y)
+        self.classes_ = np.unique(y)
+        self.scaler_ = StandardScaler().fit(X)
+        Xs = self.scaler_.transform(X)
+
+        # validation songs for early stopping (split by song too)
+        rng = np.random.default_rng(self.random_state)
+        groups = np.arange(len(Xs)) if groups is None else np.asarray(groups)
+        songs = rng.permutation(np.unique(groups))
+        val_songs = songs[: int(len(songs) * self.validation_split)]
+        is_val = np.isin(groups, val_songs)
+        val, tr = np.flatnonzero(is_val), np.flatnonzero(~is_val)
+
+        self.net_ = self._build(Xs.shape[1], len(self.classes_))
+        stop = keras.callbacks.EarlyStopping(
+            monitor="val_loss", patience=self.patience, restore_best_weights=True
         )
-    
-    def fit(self, X: np.ndarray, y: np.ndarray) -> 'RandomForestGenreClassifier':
-        """Fit the Random Forest model."""
-        print("Fitting Random Forest classifier")
-        start_time = time.time()
-        
-        # Scale features
-        X_scaled = self.scaler.fit_transform(X)
-        
-        # Encode labels
-        y_encoded = self.label_encoder.fit_transform(y)
-        
-        # Fit model
-        self.model.fit(X_scaled, y_encoded)
-        self.is_fitted = True
-        
-        training_time = time.time() - start_time
-        print(f"Random Forest training completed in {training_time:.2f} seconds")
-        
+        history = self.net_.fit(
+            Xs[tr], y[tr], validation_data=(Xs[val], y[val]),
+            epochs=self.epochs, batch_size=self.batch_size, callbacks=[stop], verbose=self.verbose,
+        )
+        self.epochs_trained_ = len(history.history["loss"])
         return self
 
+    def predict_proba(self, X):
+        return self.net_.predict(self.scaler_.transform(X), verbose=0)
 
-class SVMClassifier(GenreClassifier):
-    """Support Vector Machine classifier for genre classification."""
-    
-    def __init__(self, kernel: str = 'rbf', C: float = 1.0, random_state: int = 42):
-        super().__init__("SVM")
-        self.model = SVC(
-            kernel=kernel,
-            C=C,
-            random_state=random_state,
-            probability=True
+    def predict(self, X):
+        return self.classes_[np.argmax(self.predict_proba(X), axis=1)]
+
+
+def available_models():
+    return [m for m in TABULAR_MODELS if m != "xgboost" or XGBOOST_AVAILABLE]
+
+
+def build_model(name, seed=42):
+    if name == "random_forest":
+        return make_pipeline(
+            StandardScaler(), RandomForestClassifier(n_estimators=300, n_jobs=-1, random_state=seed)
         )
-    
-    def fit(self, X: np.ndarray, y: np.ndarray) -> 'SVMClassifier':
-        """Fit the SVM model."""
-        print("Fitting SVM classifier")
-        start_time = time.time()
-        
-        # Scale features
-        X_scaled = self.scaler.fit_transform(X)
-        
-        # Encode labels
-        y_encoded = self.label_encoder.fit_transform(y)
-        
-        # Fit model
-        self.model.fit(X_scaled, y_encoded)
-        self.is_fitted = True
-        
-        training_time = time.time() - start_time
-        print(f"SVM training completed in {training_time:.2f} seconds")
-        
-        return self
-
-
-class CNNClassifier(GenreClassifier):
-    """Convolutional Neural Network for genre classification using spectrograms."""
-    
-    def __init__(self, input_shape: Tuple[int, int, int] = (128, 128, 1), num_classes: int = 10):
-        super().__init__("CNN")
-        self.input_shape = input_shape
-        self.num_classes = num_classes
-        self.model = self._build_model()
-    
-    def _build_model(self) -> keras.Model:
-
-        model = models.Sequential([
-            # First convolutional block
-            layers.Conv2D(32, (3, 3), activation= 'relu', input_shape=self.input_shape),
-            layers.MaxPooling2D((2, 2)),
-            layers.Dropout(0.25),
-            
-            # Second convolutional block
-            layers.Conv2D(64, (3, 3), activation ='relu'),
-            layers.MaxPooling2D((2, 2)),
-            layers.Dropout(0.25),
-            
-            # Third convolutional block
-            layers.Conv2D(128, (3, 3), activation='relu'),
-            layers.MaxPooling2D((2, 2)),
-            layers.Dropout(0.25),
-            
-            # Flatten and dense layers
-            layers.Flatten(),
-            layers.Dense(512, activation='relu'),
-            layers.Dropout(0.5),
-            layers.Dense(self.num_classes, activation='softmax')
-        ])
-        
-        model.compile(
-            optimizer='adam',
-            loss='categorical_crossentropy',
-            metrics=['accuracy']
-        )
-        
-        return model
-    
-    def fit(self, X: np.ndarray, y: np.ndarray, epochs: int = 50, batch_size: int = 32, 
-            validation_split: float = 0.2) -> 'CNNClassifier':
-        
-        print("Fitting CNN classifier:")
-        start_time = time.time()
-        
-        # Encode labels
-        y_encoded = self.label_encoder.fit_transform(y)
-        y_categorical = to_categorical(y_encoded, num_classes=self.num_classes)
-        
-        # Reshape input for CNN if needed
-        if len(X.shape) == 2:
-            X_reshaped = X.reshape(X.shape[0], int(np.sqrt(X.shape[1])), int(np.sqrt(X.shape[1])), 1)
-        else:
-            X_reshaped = X
-        
-        # Fit model
-        self.model.fit(
-            X_reshaped, y_categorical,
-            epochs=epochs,
-            batch_size=batch_size,
-            validation_split=validation_split,
-            verbose=1
-        )
-        self.is_fitted = True
-        
-        training_time = time.time() - start_time
-        print(f"CNN training completed in {training_time:.2f} seconds")
-        
-        return self
-    
-    def predict(self, X: np.ndarray) -> np.ndarray:
-        """Make predictions with CNN."""
-        if not self.is_fitted:
-            raise ValueError("Model must be fitted before making predictions")
-        
-        # Reshape input for CNN
-        if len(X.shape) == 2:
-            X_reshaped = X.reshape(X.shape[0], int(np.sqrt(X.shape[1])), int(np.sqrt(X.shape[1])), 1)
-        else:
-            X_reshaped = X
-        
-        predictions = self.model.predict(X_reshaped)
-        return self.label_encoder.inverse_transform(np.argmax(predictions, axis=1))
-
-
-class XGBoostClassifier(GenreClassifier):
-    """XGBoost classifier for genre classification."""
-    
-    def __init__(self, n_estimators: int = 100, max_depth: int = 6, learning_rate: float = 0.1, random_state: int = 42):
-        super().__init__("XGBoost")
+    if name == "svm":
+        return make_pipeline(StandardScaler(), SVC(kernel="rbf", C=1.0, probability=True, random_state=seed))
+    if name == "xgboost":
         if not XGBOOST_AVAILABLE:
-            raise ImportError("XGBoost is not available. Install with: pip install xgboost")
-        
-        self.model = xgb.XGBClassifier(
-            n_estimators=n_estimators,
-            max_depth=max_depth,
-            learning_rate=learning_rate,
-            random_state=random_state,
-            eval_metric='mlogloss'
+            raise ImportError("xgboost not installed (pip install xgboost)")
+        return xgb.XGBClassifier(
+            n_estimators=300, max_depth=6, learning_rate=0.1, eval_metric="mlogloss",
+            n_jobs=-1, random_state=seed,
         )
-    
-    def fit(self, X: np.ndarray, y: np.ndarray) -> 'XGBoostClassifier':
-        """Fit the XGBoost model."""
-        print("Fitting XGBoost classifier")
-        start_time = time.time()
-        
-        # Scale features
-        X_scaled = self.scaler.fit_transform(X)
-        
-        # Encode labels
-        y_encoded = self.label_encoder.fit_transform(y)
-        
-        # Fit model
-        self.model.fit(X_scaled, y_encoded)
-        self.is_fitted = True
-        
-        training_time = time.time() - start_time
-        print(f"XGBoost training completed in {training_time:.2f} seconds")
-        
-        return self
+    if name == "mlp":
+        return KerasMLP(random_state=seed)
+    raise ValueError(f"Unknown model '{name}'. Choose from: {', '.join(TABULAR_MODELS)}")
 
 
-class ModelEnsemble:
-    """Ensemble of multiple models for genre classification."""
-    
-    def __init__(self, models: List[GenreClassifier]):
-        self.models = models
-        self.is_fitted = False
-    
-    def fit(self, X: np.ndarray, y: np.ndarray) -> 'ModelEnsemble':
-        """Fit all models in the ensemble."""
-        print("Training ensemble models...")
-        for model in self.models:
-            model.fit(X, y)
-        self.is_fitted = True
-        return self
-    
-    def predict(self, X: np.ndarray, method: str = 'voting') -> np.ndarray:
-        """Make ensemble predictions."""
-        if not self.is_fitted:
-            raise ValueError("Ensemble must be fitted before making predictions")
-        
-        if method == 'voting':
-            # Simple voting
-            predictions = []
-            for model in self.models:
-                pred = model.predict(X)
-                predictions.append(pred)
-            
-            # Take majority vote
-            predictions_array = np.array(predictions)
-            ensemble_pred = []
-            for i in range(len(X)):
-                votes = predictions_array[:, i]
-                # Get most common prediction
-                unique, counts = np.unique(votes, return_counts=True)
-                ensemble_pred.append(unique[np.argmax(counts)])
-            
-            return np.array(ensemble_pred)
-        
-        elif method == 'averaging':
-            # Average probabilities
-            probas = []
-            for model in self.models:
-                proba = model.predict_proba(X)
-                probas.append(proba)
-            
-            avg_proba = np.mean(probas, axis=0)
-            return np.argmax(avg_proba, axis=1)
-        
-        else:
-            raise ValueError("Method must be 'voting' or 'averaging'")
+# keras models dont pickle well so they get saved to a separate .keras file
 
-
-class MLPGenreClassifier(GenreClassifier):
-    """Feedforward neural network (MLP) for genre classification using tabular features."""
-    def __init__(self, input_dim: int, num_classes: int = 10):
-        super().__init__("MLP")
-        self.input_dim = input_dim
-        self.num_classes = num_classes
-        self.model = self._build_model()
-
-    def _build_model(self):
-        model = models.Sequential([
-            layers.Input(shape=(self.input_dim,)),
-            layers.Dense(128, activation='relu'),
-            layers.Dropout(0.3),
-            layers.Dense(64, activation='relu'),
-            layers.Dropout(0.3),
-            layers.Dense(self.num_classes, activation='softmax')
-        ])
-        model.compile(optimizer='adam', loss='categorical_crossentropy', metrics=['accuracy'])
-        return model
-
-    def fit(self, X: np.ndarray, y: np.ndarray, epochs: int = 20, batch_size: int = 32, validation_split: float = 0.2):
-        print("Fitting MLP classifier:")
-        start_time = time.time()
-        # Scale features
-        X_scaled = self.scaler.fit_transform(X)
-        # Encode labels
-        y_encoded = self.label_encoder.fit_transform(y)
-        y_categorical = to_categorical(y_encoded, num_classes=self.num_classes)
-        self.model.fit(X_scaled, y_categorical, epochs=epochs, batch_size=batch_size, validation_split=validation_split, verbose=1)
-        self.is_fitted = True
-        training_time = time.time() - start_time
-        print(f"MLP training completed in {training_time:.2f} seconds")
-        return self
-
-    def predict(self, X: np.ndarray) -> np.ndarray:
-        if not self.is_fitted:
-            raise ValueError("Model must be fitted before making predictions")
-        X_scaled = self.scaler.transform(X)
-        predictions = self.model.predict(X_scaled)
-        return self.label_encoder.inverse_transform(np.argmax(predictions, axis=1))
-
-
-def create_models() -> Dict[str, GenreClassifier]:
-    """Create a dictionary of models to train and compare."""
-    models = {
-        'random_forest': RandomForestGenreClassifier(n_estimators=100, max_depth=10),
-        'svm_rbf': SVMClassifier(kernel='rbf', C=1.0),
-        'svm_linear': SVMClassifier(kernel='linear', C=1.0),
-    }
-    
-    # Add XGBoost if avail
-    if XGBOOST_AVAILABLE:
-        models['xgboost'] = XGBoostClassifier(n_estimators=100, max_depth=6)
-    
-    # Add CNN (simplified version)
-    models['cnn'] = CNNClassifier()
-    
-    return models
-
-
-def train_all_models(X: np.ndarray, y: np.ndarray, models: Dict[str, GenreClassifier]) -> Dict[str, GenreClassifier]:
-    """Train all models and return the fitted models."""
-    fitted_models = {}
-    
-    for name, model in models.items():
-        print(f"\n{'='*50}")
-        print(f"Training {name.upper()} model")
-        print(f"{'='*50}")
-        
+def save_bundle(bundle, path):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    estimator = bundle["estimator"]
+    if isinstance(estimator, KerasMLP):
+        keras_path = os.path.splitext(path)[0] + ".keras"
+        estimator.net_.save(keras_path)
+        net, estimator.net_ = estimator.net_, None
         try:
-            fitted_model = model.fit(X, y)
-            fitted_models[name] = fitted_model
-            print(f"✓ {name} training completed successfully")
-        except Exception as e:
-            print(f"✗ {name} training failed: {str(e)}")
-    
-    return fitted_models
-
-
-def evaluate_models(models: Dict[str, GenreClassifier], X_test: np.ndarray, y_test: np.ndarray) -> Dict[str, Dict[str, float]]:
-    """Evaluate all models and return performance metrics."""
-    results = {}
-    
-    for name, model in models.items():
-        print(f"\nEvaluating {name}")
-        
-        try:
-            # Make predictions
-            y_pred = model.predict(X_test)
-            
-            # Calculate metrics
-            accuracy = accuracy_score(y_test, y_pred)
-            
-            # Get detailed classification report
-            report = classification_report(y_test, y_pred, output_dict=True)
-            
-            results[name] = {
-                'accuracy': accuracy,
-                'precision': report['weighted avg']['precision'],
-                'recall': report['weighted avg']['recall'],
-                'f1_score': report['weighted avg']['f1-score']
-            }
-            
-            print(f"✓ {name} - Accuracy: {accuracy:.4f}")
-            
-        except Exception as e:
-            print(f"✗ {name} evaluation failed: {str(e)}")
-            results[name] = {
-                'accuracy': 0.0,
-                'precision': 0.0,
-                'recall': 0.0,
-                'f1_score': 0.0
-            }
-    
-    return results
-
-
-def save_models(models: Dict[str, GenreClassifier], save_dir: str = "models/trained"):
-    """Save all trained models."""
-    os.makedirs(save_dir, exist_ok=True)
-    
-    for name, model in models.items():
-        try:
-            filepath = os.path.join(save_dir, f"{name}_model.pkl")
-            model.save(filepath)
-        except Exception as e:
-            print(f"Failed to save {name}: {str(e)}")
-
-
-def load_best_model(models_dir: str = "models/trained") -> Optional[GenreClassifier]:
-    """Load the best performing model."""
-    if os.path.exists(models_dir):
-        model_files = [f for f in os.listdir(models_dir) if f.endswith('.pkl')]
-        if model_files:
-            model_path = os.path.join(models_dir, model_files[0])
-
-            dummy_model = RandomForestGenreClassifier()
-            dummy_model.load(model_path)
-            return dummy_model
-    
-    return None
-
-
-def train_model(X_train, y_train):
-    """
-    Train a Random Forest model
-    """
-    model = RandomForestGenreClassifier(
-        n_estimators=100,
-        random_state=42
-    )
-    
-    model.fit(X_train, y_train)
-    return model
-
-
-def evaluate_model(model, X_test, y_test):
-    """
-    Evaluate a trained model
-    Returns:
-        Tuple of (accuracy, classification_report, confusion_matrix)
-    """
-    # Make predictions
-    y_pred_raw = model.model.predict(X_test)
-    # If output is probabilities (Keras), convert to class indices
-    if len(y_pred_raw.shape) > 1 and y_pred_raw.shape[1] > 1:
-        y_pred_num = np.argmax(y_pred_raw, axis=1)
+            joblib.dump(bundle, path)
+        finally:
+            estimator.net_ = net
     else:
-        y_pred_num = y_pred_raw
-    # Decode predictions to string labels if label_encoder exists
-    if hasattr(model, 'label_encoder') and hasattr(model.label_encoder, 'inverse_transform'):
-        y_pred = model.label_encoder.inverse_transform(y_pred_num)
-    else:
-        y_pred = y_pred_num
-    # Calculate metrics
-    accuracy = accuracy_score(y_test, y_pred)
-    report = classification_report(y_test, y_pred)
-    cm = confusion_matrix(y_test, y_pred)
-    return accuracy, report, cm
+        joblib.dump(bundle, path)
+    print(f"Model saved to {path}")
 
 
-def save_model(model, filepath):
+def load_bundle(path):
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} not found, train it first with --train")
+    bundle = joblib.load(path)
+    estimator = bundle["estimator"]
+    if isinstance(estimator, KerasMLP):
+        import keras
 
-    # Create directory if it doesn't exist
-    os.makedirs(os.path.dirname(filepath), exist_ok=True)
-    
-    # Save the model
-    joblib.dump(model, filepath)
-    print(f"Model saved to {filepath}")
+        estimator.net_ = keras.models.load_model(os.path.splitext(path)[0] + ".keras")
+    return bundle
 
 
-def load_model(filepath):
-    if not os.path.exists(filepath):
-        raise FileNotFoundError(f"Model file not found: {filepath}")
-    
-    return joblib.load(filepath) 
+def default_model_path(model_name, dataset_name, models_dir="models"):
+    return os.path.join(models_dir, f"{model_name}_{dataset_name}.joblib")

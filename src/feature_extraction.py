@@ -7,9 +7,7 @@ import os
 import numpy as np
 import pandas as pd
 import librosa
-import librosa.display
 from tqdm import tqdm
-import joblib
 from typing import List, Tuple, Dict, Optional
 
 
@@ -93,93 +91,41 @@ class AudioFeatureExtractor:
             return {}
     
     def extract_features_from_directory(self, data_dir: str, labels: Optional[Dict[str, str]] = None) -> Tuple[pd.DataFrame, List[str]]:
-
-        features_list = []
-        genre_labels = []
-        
-        # Supported audio formats
-        audio_extensions = ['.wav', '.mp3', '.flac', '.m4a', '.ogg']
-        
-        # Get all audio files
-        audio_files = []
-        for root, dirs, files in os.walk(data_dir):
-            for file in files:
-                if any(file.lower().endswith(ext) for ext in audio_extensions):
-                    audio_files.append(os.path.join(root, file))
-        
+        # genre comes from the folder name, filename is kept for song level splits
+        audio_extensions = ('.wav', '.mp3', '.flac', '.m4a', '.ogg', '.au')
+        audio_files = sorted(
+            os.path.join(root, file)
+            for root, _, files in os.walk(data_dir)
+            for file in files
+            if file.lower().endswith(audio_extensions)
+        )
         print(f"Found {len(audio_files)} audio files")
-        
-        # Extract features from each file
+
+        rows, genre_labels = [], []
         for file_path in tqdm(audio_files, desc="Extracting features"):
             features = self.extract_features_from_file(file_path)
-            
-            if features:  # Only add if features were successfully extracted
-                features_list.append(features)
-                
-                # Determine genre label
-                if labels and file_path in labels:
-                    genre_labels.append(labels[file_path])
-                else:
-                    # Try to extract genre from file path or directory structure
-                    genre = self._extract_genre_from_path(file_path)
-                    genre_labels.append(genre)
-        
-        # Create DataFrame
-        features_df = pd.DataFrame(features_list)
-        
-        # Store feature names for later use
-        self.feature_names = list(features_df.columns)
-        
-        return features_df, genre_labels
-    
-    def _extract_genre_from_path(self, file_path: str) -> str:
+            if not features:  # jazz.00054 is corrupt
+                continue
+            rows.append({'filename': os.path.basename(file_path), **features})
+            if labels and file_path in labels:
+                genre_labels.append(labels[file_path])
+            else:
+                genre_labels.append(os.path.basename(os.path.dirname(file_path)).lower())
 
-        # Common genre patterns in file paths
-        path_lower = file_path.lower()
-        
-        # Define genre keywords
-        genre_keywords = {
-            'blues': ['blues'],
-            'classical': ['classical', 'classic'],
-            'country': ['country'],
-            'disco': ['disco'],
-            'hiphop': ['hiphop', 'hip-hop', 'rap'],
-            'jazz': ['jazz'],
-            'metal': ['metal'],
-            'pop': ['pop'],
-            'reggae': ['reggae'],
-            'rock': ['rock']
-        }
-        
-        # Check for genre keywords in path
-        for genre, keywords in genre_keywords.items():
-            if any(keyword in path_lower for keyword in keywords):
-                return genre
-        
-        # If no genre found, try to extract from directory structure
-        path_parts = file_path.split(os.sep)
-        for part in path_parts:
-            part_lower = part.lower()
-            for genre, keywords in genre_keywords.items():
-                if any(keyword in part_lower for keyword in keywords):
-                    return genre
-        
-        # Default to 'unknown' if no genre found
-        return 'unknown'
-    
+        features_df = pd.DataFrame(rows)
+        self.feature_names = [c for c in features_df.columns if c != 'filename']
+        return features_df, genre_labels
+
     def save_features(self, features_df: pd.DataFrame, labels: List[str], output_path: str):
-        # Add labels to DataFrame
-        features_df['genre'] = labels
-        
-        # Save to CSV
+        features_df = features_df.assign(genre=labels)
         features_df.to_csv(output_path, index=False)
         print(f"Features saved to {output_path}")
-    
+
     def load_features(self, file_path: str) -> Tuple[pd.DataFrame, List[str]]:
 
         df = pd.read_csv(file_path)
         labels = df['genre'].tolist()
-        features_df = df.drop('genre', axis=1)
+        features_df = df.drop(columns=['genre', 'filename'], errors='ignore')
         
         # Update feature names
         self.feature_names = list(features_df.columns)
@@ -201,7 +147,7 @@ def extract_features_for_dataset(data_dir: str, output_path: str = "data/process
         # Save features
         extractor.save_features(features_df, labels, output_path)
         
-        print(f"Extracted {len(features_df)} samples with {len(features_df.columns)} features")
+        print(f"Extracted {len(features_df)} samples with {len(extractor.feature_names)} features")
         print(f"Genres found: {set(labels)}")
         
         return features_df, labels

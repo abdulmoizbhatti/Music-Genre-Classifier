@@ -52,18 +52,12 @@ Thumbs.db
 # Project specific
 # Don't ignore the original data, but ignore processed/temporary files
 data/processed/features.csv
-models/*.pkl
-models/*.png
-models/*.jpg
-models/*.jpeg
-models/*.h5
-models/*.keras 
+# Trained models are rebuilt with `python main.py --train`
+models/*
+!models/.gitkeep
 
 # Temporary files
 *.tmp
 *.temp
 *.log
-
-# Model files (optional - you might want to include small sample models)
-# models/random_forest_model.pkl
-# models/scaler.pkl 
+ 

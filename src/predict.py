@@ -1,117 +1,83 @@
-import joblib
-import numpy as np
-import pandas as pd
+# usage: python src/predict.py song.wav [--model models/svm_extracted.joblib]
+
+import argparse
 import os
 import sys
 
-# Add the src directory to the path
-sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
+import numpy as np
+import pandas as pd
 
-from src.models import load_model
+sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
-def predict_genre(features, model_path="models/random_forest_model.pkl", scaler_path="models/scaler.pkl"):
+from src.models import default_model_path, load_bundle
 
-    # Load model and scaler
-    model = load_model(model_path)
-    scaler = joblib.load(scaler_path)
-    
-    # Ensure features is 2D
-    if features.ndim == 1:
-        features = features.reshape(1, -1)
-    
-    # Scale features
-    features_scaled = scaler.transform(features)
-    
-    # Make prediction using the model's internal model
-    y_pred_num = model.model.predict(features_scaled)
-    
-    # Decode predictions to string labels
-    if hasattr(model, 'label_encoder') and hasattr(model.label_encoder, 'inverse_transform'):
-        prediction = model.label_encoder.inverse_transform(y_pred_num)[0]
-    else:
-        prediction = y_pred_num[0]
-    
-    return prediction
+AUDIO_EXTENSIONS = (".wav", ".mp3", ".flac", ".m4a", ".ogg", ".au")
 
-def predict_from_csv(csv_path, model_path="models/random_forest_model.pkl", scaler_path="models/scaler.pkl"):
 
-    # Load data
+def _top_k(bundle, X, k=3):
+    proba = bundle["estimator"].predict_proba(X)
+    classes = np.array(bundle["classes"])
+    order = np.argsort(proba, axis=1)[:, ::-1][:, :k]
+    return [[(classes[j], float(row[j])) for j in idx] for row, idx in zip(proba, order)]
+
+
+def predict_csv(csv_path, bundle):
     df = pd.read_csv(csv_path)
-    
-    # Extract features (exclude filename, length, and label columns if present)
-    feature_columns = [col for col in df.columns if col not in ['filename', 'length', 'label', 'genre']]
-    features = df[feature_columns].values
-    
-    # Load model and scaler
-    model = load_model(model_path)
-    scaler = joblib.load(scaler_path)
-    
-    # Scale features
-    features_scaled = scaler.transform(features)
-    
-    # Make predictions using the model's internal model
-    y_pred_num = model.model.predict(features_scaled)
-    
-    # Decode predictions to string labels
-    if hasattr(model, 'label_encoder') and hasattr(model.label_encoder, 'inverse_transform'):
-        predictions = model.label_encoder.inverse_transform(y_pred_num)
-    else:
-        predictions = y_pred_num
-    
-    # Add predictions to dataframe
-    df['predicted_genre'] = predictions
-    
+    missing = [c for c in bundle["feature_columns"] if c not in df.columns]
+    if missing:
+        raise ValueError(
+            f"{csv_path} is missing {len(missing)} feature columns (e.g. {missing[:3]}), "
+            f"model was trained on {bundle['dataset']}"
+        )
+    X = df[bundle["feature_columns"]].astype(float).to_numpy()
+    top = _top_k(bundle, X, k=1)
+    df["predicted_genre"] = [t[0][0] for t in top]
+    df["confidence"] = [t[0][1] for t in top]
     return df
 
-def main():
 
-    print("Music Genre Prediction")
-    
-    # Check if model exists
-    model_path = "models/random_forest_model.pkl"
-    if not os.path.exists(model_path):
-        print(f"Error: Model not found at {model_path}")
-        print("Train the model first using: python src/train.py")
+def predict_audio(audio_path, bundle, k=3):
+    if bundle["dataset"] != "extracted":
+        raise ValueError(
+            f"model was trained on {bundle['dataset']} features, only 'extracted' models "
+            "can predict from audio"
+        )
+    from src.feature_extraction import AudioFeatureExtractor
+
+    features = AudioFeatureExtractor().extract_features_from_file(audio_path)
+    if not features:
+        raise ValueError(f"Could not extract features from {audio_path}")
+    X = pd.DataFrame([features])[bundle["feature_columns"]].to_numpy()
+    return _top_k(bundle, X, k=k)[0]
+
+
+def run(path, model_path=None):
+    model_path = model_path or default_model_path("random_forest", "extracted")
+    bundle = load_bundle(model_path)
+    print(f"Using {bundle['model_name']} trained on '{bundle['dataset']}' ({model_path})")
+
+    if path.lower().endswith(AUDIO_EXTENSIONS):
+        print(f"\n{os.path.basename(path)}")
+        for genre, p in predict_audio(path, bundle):
+            print(f"  {genre:10s} {p:6.1%}")
         return
-    
-    # Example: Predict from the test data
-    test_data_path = "data/raw/Data/features_30_sec.csv"
-    if os.path.exists(test_data_path):
-        print(f"\nMaking predictions on {test_data_path}")
-        
-        # Load a small sample for demonstration
-        df = pd.read_csv(test_data_path)
-        sample_df = df.head(5)  # Take first 5 samples
-        
-        # Save sample to temporary file
-        sample_path = "temp_sample.csv"
-        sample_df.to_csv(sample_path, index=False)
-        
-        # Make predictions
-        results = predict_from_csv(sample_path, model_path)
-        
-        # Display results
-        print("\nPrediction Results:")
-        print("=" * 50)
-        for i, row in results.iterrows():
-            actual = row.get('label', 'Unknown')
-            predicted = row['predicted_genre']
-            sample_num = f"Sample {i+1}"
-            print(f"{sample_num}")
-            print(f"   Actual: {actual}")
-            print(f"   Predicted: {predicted}")
-            print()
-        
-        # Clean up
-        os.remove(sample_path)
-        
-        # Calculate accuracy if labels are available
-        if 'label' in results.columns:
-            accuracy = (results['label'] == results['predicted_genre']).mean()
-            print(f"Sample Accuracy: {accuracy:.2%}")
-    
-    else:
-        print(f"Test data not found at {test_data_path}")
+
+    df = predict_csv(path, bundle)
+    label_col = "label" if "label" in df.columns else "genre" if "genre" in df.columns else None
+    cols = [c for c in ["filename", label_col, "predicted_genre", "confidence"] if c and c in df.columns]
+    print(df[cols].to_string(index=False, max_rows=40))
+    if label_col:
+        # not a real test score since some of these rows were in training
+        print(f"\nMatches labels: {(df[label_col] == df['predicted_genre']).mean():.1%}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Predict music genres with a saved model")
+    parser.add_argument("path", help="An audio file, or a CSV of features")
+    parser.add_argument("--model", help="Path to a saved .joblib model (default: Random Forest on 'extracted')")
+    args = parser.parse_args()
+    run(args.path, args.model)
+
 
 if __name__ == "__main__":
-    main() 
+    main()

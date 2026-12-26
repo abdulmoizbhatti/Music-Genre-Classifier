@@ -1,91 +1,46 @@
 # Music Genre Classifier
 
-This project is about building a system that can tell what genre a piece of music belongs to just by analyzing its audio. By extracting features like tempo, spectral properties, and MFCCs from songs, I trained both machine learning and deep learning (MLP) models to recognize patterns for different genres. You can either use the provided pre-extracted features for quick results, or extract your own features from new audio files to experiment and learn more about how music classification works.
+This project is about building a system that can tell what genre a piece of music belongs to just by analyzing its audio. By extracting features like tempo, spectral properties, and MFCCs from songs, I trained both machine learning and deep learning (MLP) models to recognize patterns for different genres. Models are compared with song-level cross-validation, so no song is ever in both the training and test data.
 
 You can see some results and visualizations from the project in the Results section below.
 
-## Workflows
+## Usage
 
-### 1. Pre-extracted Features (Recommended, Fastest)
-- **Use when:** You want to quickly train and test the model using the provided GTZAN features.
-- **Data:** Uses `data/raw/Data/features_30_sec.csv` (already included).
-- **Important:** The scripts always use `data/processed/features.csv` for training and prediction. To use the pre-extracted features, copy them to this location:
-  ```bash
-  cp data/raw/Data/features_30_sec.csv data/processed/features.csv
-  ```
-- **Steps:**
-  1. **Install dependencies**
-     ```bash
-     pip install -r requirements.txt
-     ```
-  2. **Train the model**
-     ```bash
-     python main.py --train
-     ```
-  3. **Predict**
-     ```bash
-     python src/predict.py
-     ```
-  4. **Train and evaluate a deep learning model (MLP)**
-     ```bash
-     python main.py --train --model mlp
-     ```
+```bash
+pip install -r requirements.txt
 
----
+python main.py --compare                    # cross-validate every model on the same song-level folds
+python main.py --train --model svm          # train one model (random_forest, svm, xgboost, mlp) and save it
+python main.py --predict path/to/song.wav --model svm   # top-3 genres for an audio file
+```
 
-### 2. Custom Feature Extraction (For Your Own Audio)
-- **Use when:** You want to train on your own audio files or re-extract features.
-- **Data:** Place your audio files in `data/raw/<genre>/` (example: `data/raw/rock/song1.wav`).
-- **Important:** Running extraction will overwrite `data/processed/features.csv` with features from your custom audio. Back up this file if you want to keep previous features.
-- **Steps:**
-  1. **Install dependencies**
-     ```bash
-     pip install -r requirements.txt
-     ```
-  2. **Extract features from your audio**
-     ```bash
-     python main.py --extract
-     ```
-  3. **Train the model on your features**
-     ```bash
-     python main.py --train
-     ```
-  4. **Predict**
-     ```bash
-     python src/predict.py
-     ```
-  5. **Train and evaluate a deep learning model (MLP)**
-     ```bash
-     python main.py --train --model mlp
-     ```
+All commands take `--data` to choose the feature table:
 
-**Tip:**
-- Use `python main.py --full` to run extraction and training in one step for custom audio (Random Forest only by default; for MLP, run the train step with `--model mlp`).
+| `--data` | File | Rows |
+|---|---|---|
+| `extracted` (default) | `data/processed/features.csv`, made by this project's extractor (falls back to `data/raw/Data/features_30_sec.csv`, the same features) | 999 songs, 75 features |
+| `gtzan-30s` | `data/raw/features_30_sec.csv`, GTZAN's official 30-second features | 1000 songs, 57 features |
+| `gtzan-3s` | `data/raw/features_3_sec.csv`, GTZAN's official features for 3-second clips | 9990 clips from 1000 songs |
 
----
+`--data` also accepts a path to any CSV with a `label` or `genre` column.
 
-## Switching Between Workflows
+### How evaluation works
 
-When you extract custom features, `data/processed/features.csv` will be overwritten. If you want to switch back and forth between the pre-extracted features and your own custom features, use the following commands to back up and restore feature files:
+- **Splits are by song.** Rows from the same recording (such as the ten 3-second clips of one track) never appear in both training and test data. Splitting 3-second clips at random leaks songs into the test set and inflates accuracy to the high 80s; grouping by song removes that.
+- **Splits are stratified by genre and seeded** (`--seed`, default 42), so every model is scored on exactly the same held-out songs.
+- `--compare` runs 5-fold cross-validation (`--folds`) and reports mean ± std accuracy and macro F1, plus a confusion matrix per model in `results/<data>/`.
+- `--train` uses one 80/20 song-level split, prints a classification report, and saves the model (with its scaler, genre names and feature columns) to `models/<model>_<data>.joblib`.
 
-- **Back up your custom features before switching:**
-  ```bash
-  mv data/processed/features.csv data/processed/features_custom.csv
-  ```
-- **Switch to pre-extracted features:**
-  ```bash
-  cp data/raw/Data/features_30_sec.csv data/processed/features.csv
-  ```
-- **Switch back to your custom features:**
-  ```bash
-  mv data/processed/features_custom.csv data/processed/features.csv
-  ```
+### Extracting your own features
 
-> **Note:** The scripts always use `data/processed/features.csv` for training and prediction. Make sure this file contains the features you want to use before running the scripts.
-> 
-> Use `cp` instead of `mv` if you want to keep a copy of the pre-extracted features in their original location.
+Put audio in `data/raw/<genre>/` (the folder name is the label), then:
 
----
+```bash
+python main.py --extract                    # writes data/processed/features.csv
+python main.py --full --model svm           # extract, then train
+```
+
+Extraction overwrites `data/processed/features.csv`. Only models trained on `extracted` features can predict straight from audio files; models trained on the GTZAN tables can predict from CSVs with the same columns.
 
 ## Results
 
